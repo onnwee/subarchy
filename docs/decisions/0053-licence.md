@@ -115,5 +115,14 @@ public.
     the first release.
   - **Origin headers (d2).** The sweep of origin headers on borrowed files
     is part of #283.
+- 2026-11-28, later: the #283 checks. `packaging/notice-matrix.tsv` is the
+  matrix: 27 packages, 20 with notices and 7 recorded gaps, none accepted,
+  plus 9 rows for split debug packages. `displaylink` 6.4-1 was published
+  stripped, which the EULA's "without modification" does not allow; from
+  6.4-2 its recipe sets `!strip !debug`, and a test keeps it so.
+  `tools/iso/install-test.py` reads the notices back on an installed guest;
+  its first result is not yet recorded. The origin-header sweep is
+  `LICENSES/origin-files.tsv`, checked by `tools/test/origin-headers-test.py`.
+  See [[release-licence-notices]].
 
 Related: [[decision-map|Decision map]] · [[0052-name-identity|ADR 0052]]
