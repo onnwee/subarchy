@@ -23,7 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from vmlib import OVMF_CODE, OVMF_VARS, Serial, qemu_command, screendump, system_state_ok
+from vmlib import OVMF_CODE, kernel_release, OVMF_VARS, Serial, qemu_command, screendump, system_state_ok
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -33,7 +33,27 @@ def main() -> int:
     ap.add_argument("iso", type=Path)
     ap.add_argument("--timeout", type=float, default=300)
     ap.add_argument("--log", type=Path)
+    ap.add_argument(
+        "--kernel",
+        help="the linux-zen package version the image must boot (default: read from "
+        "<image>.kernel beside the ISO, which tools/iso/build.sh writes)",
+    )
     args = ap.parse_args()
+
+    # The snapshot's linux-zen, which is also the install set's: a live
+    # system built from another repository state boots another kernel.
+    version = args.kernel
+    if version is None:
+        kernel_file = args.iso.with_suffix(".kernel")
+        if not kernel_file.exists():
+            print(f"boot-test: no expected kernel: pass --kernel or put {kernel_file} beside the ISO", file=sys.stderr)
+            return 2
+        version = kernel_file.read_text()
+    try:
+        expected_kernel = kernel_release(version)
+    except ValueError as e:
+        print(f"boot-test: {e}", file=sys.stderr)
+        return 2
 
     for f in (args.iso, OVMF_CODE, OVMF_VARS):
         if not f.exists():
@@ -92,7 +112,7 @@ def main() -> int:
     checks = {
         "os-release ID=subarchy": "ID=subarchy" in osr,
         "os-release NAME=Subarchy": 'NAME="Subarchy"' in osr,
-        "kernel is linux-zen": "zen" in kernel,
+        f"kernel is the snapshot's linux-zen ({expected_kernel})": kernel.strip() == expected_kernel,
         "system running, or degraded only by allowlisted units": system_state_ok(state, failed),
         "installer on the image": "Subarchy installer" in installer,
         # Boot progress shows on the screen, and the serial console is

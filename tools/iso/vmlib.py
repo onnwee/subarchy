@@ -20,6 +20,20 @@ OVMF_VARS = Path("/usr/share/edk2/x64/OVMF_VARS.4m.fd")
 PROMPT = re.compile(rb"SUBARCHY-READY> ")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][0-9A-B]|\r")
 
+def kernel_release(package_version: str) -> str:
+    """The `uname -r` of an Arch linux-zen package version.
+
+    The PKGBUILD takes the upstream tag `7.3.4-zen2` as pkgver `7.3.4.zen2`
+    and builds the release `<tag>-<pkgrel>-zen`: 7.3.4.zen2-2 is
+    7.3.4-zen2-2-zen. A series' first release has no patch level in the
+    tag, but the kernel always prints one: 6.18.zen1-1 is 6.18.0-zen1-1-zen.
+    """
+    m = re.fullmatch(r"(?:\d+:)?(\d+\.\d+)(\.\d+)?\.(zen\d+)-(\d+)", package_version.strip())
+    if not m:
+        raise ValueError(f"not a linux-zen package version: {package_version!r}")
+    return f"{m[1]}{m[2] or '.0'}-{m[3]}-{m[4]}-zen"
+
+
 # Units that may be failed on a booted image without failing the test. Each
 # entry needs a reason. Empty on 2026-11-20: the five green main runs of
 # 2026-11-16 (iso.yml, boot and install) all reported `running`, with no

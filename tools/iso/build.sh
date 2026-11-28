@@ -37,6 +37,14 @@ for edition in "${editions[@]}"; do
   esac
 done
 
+# Arch's packages, for the live system and the install set alike, come from
+# the dated snapshot (ADR 0026), so the live kernel is the installed one.
+snapshot=$(cat "$root/default/pacman/snapshot")
+[[ $snapshot =~ ^[0-9]{4}/[0-9]{2}/[0-9]{2}$ ]] || { echo "build.sh: invalid snapshot date in default/pacman/snapshot" >&2; exit 1; }
+# Pacman expands its own repository and architecture placeholders.
+# shellcheck disable=SC2016
+arch_server="https://archive.archlinux.org/repos/$snapshot/\$repo/os/\$arch"
+
 ((package_only)) || command -v mkarchiso >/dev/null || { echo "build.sh: mkarchiso not found (pacman -S archiso)" >&2; exit 1; }
 
 echo ">> building the subarchy package"
@@ -78,6 +86,33 @@ done
 ((${#missing[@]} == 0)) || { echo "build.sh: not in build/repo: ${missing[*]} (run packaging/aur/build.sh ${missing[*]})" >&2; exit 1; }
 ((package_only)) && exit 0
 
+# The linux-zen the snapshot holds: the live system boots it, the install set
+# takes it, and the boot test checks `uname -r` against it. A private database
+# leaves the host's alone. -Syy: a database kept from an earlier build may be
+# newer than the snapshot's, and pacman would not fetch an older one. pacman
+# -Si translates its field names, hence LC_ALL=C. Arch does not sign its
+# databases, so the archive has no core.db.sig: DatabaseOptional.
+snapshot_db="$root/build/snapshot-db"
+mkdir -p "$snapshot_db"
+cat >"$root/build/snapshot-pacman.conf" <<EOF
+[options]
+Architecture = auto
+SigLevel = Required DatabaseOptional
+DisableDownloadTimeout
+
+[core]
+Server = $arch_server
+
+[extra]
+Server = $arch_server
+EOF
+{ sudo pacman --config "$root/build/snapshot-pacman.conf" --dbpath "$snapshot_db" -Syy; } >"$root/build/snapshot-sync.log" 2>&1 ||
+  { tail -20 "$root/build/snapshot-sync.log" >&2; echo "build.sh: syncing the snapshot databases failed" >&2; exit 1; }
+sudo chown -R "$(id -u):$(id -g)" "$snapshot_db"
+zen=$(LC_ALL=C pacman --config "$root/build/snapshot-pacman.conf" --dbpath "$snapshot_db" -Si linux-zen | awk '$1 == "Version" {print $3; exit}')
+[[ -n $zen ]] || { echo "build.sh: linux-zen is not in the snapshot $snapshot" >&2; exit 1; }
+echo ">> snapshot $snapshot, linux-zen $zen"
+
 if ((full)); then
   echo ">> downloading the install set into the repository"
   # Everything the installer may pacstrap (ADR 0049): the install lists and
@@ -101,19 +136,26 @@ SigLevel = Optional TrustAll
 Server = file://$repo
 
 [core]
-Include = /etc/pacman.d/mirrorlist
+Server = $arch_server
 
 [extra]
-Include = /etc/pacman.d/mirrorlist
+Server = $arch_server
 EOF
   download_log="$root/build/offline-download.log"
-  if ! { sudo pacman --config "$root/build/offline-pacman.conf" -Syw --noconfirm "${install_set[@]}"; } >"$download_log" 2>&1; then
+  # -Syy, as above.
+  if ! { sudo pacman --config "$root/build/offline-pacman.conf" -Syyw --noconfirm "${install_set[@]}"; } >"$download_log" 2>&1; then
     tail -20 "$download_log" >&2
     echo "build.sh: downloading the install set failed" >&2
     exit 1
   fi
   sudo chown -R "$(id -u):$(id -g)" "$repo" "$offline_db"
   repo-add --quiet "$repo/subarchy.db.tar.gz" "$repo"/*.pkg.tar.zst >/dev/null
+  # [subarchy] comes first above, so a linux-zen left in build/repo by an
+  # earlier build would win over the snapshot's, and the image would install
+  # another kernel than the one it boots.
+  kernels=("$repo"/linux-zen-[0-9]*.pkg.tar.zst)
+  [[ ${#kernels[@]} == 1 && ${kernels[0]##*/} == linux-zen-"$zen"-* ]] ||
+    { echo "build.sh: build/repo holds ${kernels[*]##*/}, not the snapshot's linux-zen $zen; remove build/repo and build again" >&2; exit 1; }
   echo "   $(find "$repo" -name '*.pkg.tar.zst' | wc -l) packages, $(du -sh "$repo" | cut -f1)"
 fi
 
@@ -124,7 +166,7 @@ for edition in "${editions[@]}"; do
   rm -rf -- "$profile"
   mkdir -p "$profile"
   cp -a --no-preserve=ownership "$root/iso/profile/." "$profile/"
-  sed -i "s|@LOCAL_REPO@|$repo|" "$profile/pacman.conf"
+  sed -i "s|@LOCAL_REPO@|$repo|; s|@ARCH_SERVER@|$arch_server|" "$profile/pacman.conf"
   # The file name says which image it is.
   printf 'iso_name="subarchy-%s"\n' "$edition" >>"$profile/profiledef.sh"
   # The installer and its package lists, run as `subarchy-install` on the image.
@@ -159,6 +201,18 @@ for edition in "${editions[@]}"; do
     sudo rm -rf -- "$work"
   fi
   sudo mkarchiso -v -r -w "$work" -o "$out" "$profile"
+  # Beside the image, named after it: the kernel the boot test expects, and
+  # what went into the live root with versions. Every repository is pinned
+  # (the snapshot, and the local one built from the commit), so two builds of
+  # one commit resolve the same packages; the list lets two runs be diffed.
+  # mkarchiso -r has removed $work, so the list comes from the image.
+  # The newest of this image, as the Makefile's newest_iso picks it; the
+  # names are build.sh's own.
+  # shellcheck disable=SC2012
+  iso=$(ls -t "$out"/subarchy-"$edition"-*.iso | head -1)
+  printf '%s\n' "$zen" >"${iso%.iso}.kernel"
+  bsdtar -xOf "$iso" subarchy/pkglist.x86_64.txt | sort >"${iso%.iso}.pkglist.txt" ||
+    echo "build.sh: no package list in $iso" >&2
 done
 sudo chown "$(id -u):$(id -g)" "$out"/*.iso
 ls -l "$out"/*.iso

@@ -156,5 +156,12 @@ delays stable updates rather than breaking them.
   for three days exit 1, so the unit shows as failed. The bar does not read
   the marker yet. The refresh after `subcult update` tries once, since a
   person is waiting.
+- 2026-11-28: the live ISO's own root is built from the snapshot too.
+  `iso/profile/pacman.conf` named Arch's current mirror, so the live
+  system booted a newer kernel than the installed one (7.3.5-zen1-1 against
+  the snapshot's 7.3.4.zen2-2, seen 2026-11-21). `tools/iso/build.sh` now
+  points core and extra at the snapshot archive for the live root and the
+  offline download alike, and records the snapshot's linux-zen version
+  beside the image; the boot test fails if `uname -r` differs (#344).
 
 Related: [[decision-map|Decision map]] · [[0025-package-repository|ADR 0025]] · [[0011-snapshots|ADR 0011]]
