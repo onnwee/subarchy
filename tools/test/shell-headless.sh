@@ -879,6 +879,10 @@ filewait "$home1/.config/subcult/idle.json" '{
 for _ in $(seq 10); do [[ $(sfield canUndo) == False ]] && break; sleep 0.5; done
 [[ $(sfield canUndo) == False ]] || fail "undo is not one step: $(settings state)"
 HOME=$home1 quickshell ipc -p "$shell" call subcult.shell panel close >/dev/null
+# Undo rebuilds the cursor again (the stub's font never changed); wait for it,
+# or it lands in a later check.
+for _ in $(seq 20); do [[ $(grep -c '^cursor apply' "$home1/settings-actions") == 2 ]] && break; sleep 0.5; done
+[[ $(grep -c '^cursor apply' "$home1/settings-actions") == 2 ]] || fail "undo did not rebuild the cursor: $(cat "$home1/settings-actions")"
 rm -f "$home1/settings-actions"
 # The calendar widget reads the sync cache, watched (no polling): written
 # after start, it is picked up; the widget shows with or without it.
@@ -1205,11 +1209,10 @@ shot HEADLESS-1
   fail "a new palette was not applied live (bar $(bar_colour), line $(pixel 640 25))"
 
 [[ $(wc -l <"$home1/screensaver-reloads") == 1 ]] || fail "a palette burst did not request one background render"
-# The stub cursor apply takes a second; the burst must rebuild it once
-# (settings apply above ran it the first time).
-for _ in $(seq 10); do [[ $(grep -c '^cursor apply' "$home1/settings-actions") == 2 ]] && break; sleep 0.5; done
+# The stub cursor apply takes a second; the burst must rebuild it once.
+for _ in $(seq 10); do [[ $(grep -c '^cursor apply' "$home1/settings-actions" 2>/dev/null) == 1 ]] && break; sleep 0.5; done
 sleep 1
-[[ $(grep -c '^cursor apply' "$home1/settings-actions") == 2 ]] || fail "a palette burst did not rebuild the cursor once: $(cat "$home1/settings-actions")"
+[[ $(grep -c '^cursor apply' "$home1/settings-actions" 2>/dev/null) == 1 ]] || fail "a palette burst did not rebuild the cursor once: $(cat "$home1/settings-actions" 2>/dev/null)"
 
 # 3. A bar config changed after start applies without a restart, and an
 # id the index lacks is named in the log.
@@ -1327,9 +1330,11 @@ if command -v wtype >/dev/null; then
   dock click subarchy-dock-one middle
   until_is $'-- subarchy-dock-one.desktop\n-- subarchy-dock-two.desktop' sort "$home1/uwsm-log"
   until_is second focused
-  # A right click pins; nothing else in the user's file changes.
+  # A right click pins; nothing else in the user's file changes. The dock
+  # shows the pin at once and the file is written just after.
   dock click subarchy-dock-one right
   until_is "subarchy-dock-two+0 subarchy-dock-one+2" dockitems
+  for _ in $(seq 20); do grep -q subarchy-dock-one "$config" && break; sleep 0.2; done
   python3 - "$work/bar-before-dock.json" "$config" <<'PY' || fail "the pin was not a scoped write: $(cat "$config")"
 import json, sys
 before, after = (json.load(open(p)) for p in sys.argv[1:])
