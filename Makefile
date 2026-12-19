@@ -119,6 +119,7 @@ smoke: build
 	tools/test/fontconfig-test.sh
 	tools/test/hypr-theme-test.sh
 	tools/test/hypr-motion-test.sh
+	tools/test/hypr-gesture-test.sh
 	tools/test/nvim-theme-test.sh
 	tools/test/shell-rc-test.sh
 
